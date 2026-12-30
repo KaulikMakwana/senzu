@@ -1,0 +1,11 @@
+# NEVER commit the live config — it stores plaintext passwords
+hosts
+pids/
+*.pid
+
+# local backups produced by in-place edits
+*.bak
+*.bak.*
+
+# git worktrees for isolated feature builds
+.claude/worktrees/

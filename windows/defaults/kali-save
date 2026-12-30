@@ -1,0 +1,2 @@
+# desc: save the Kali VM state (freeze; resume later exactly where it was)
+& $env:vbm controlvm $env:kali_vm savestate

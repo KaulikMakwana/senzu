@@ -1,0 +1,2 @@
+# desc: hard power-off the Kali VM (last resort; risks fs corruption)
+& $env:vbm controlvm $env:kali_vm poweroff

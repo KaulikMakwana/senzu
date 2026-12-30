@@ -1,0 +1,3 @@
+# desc: list all contexts, * marks active (senzu ctx ls)
+print -r -- "→ senzu ctx ls   (* = active)"
+senzu ctx ls

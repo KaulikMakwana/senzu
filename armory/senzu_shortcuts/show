@@ -1,0 +1,2 @@
+# desc: show context vars + aliases (senzu ctx show [name])
+senzu ctx show "$@"

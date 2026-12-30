@@ -1,0 +1,12 @@
+# desc: switch the active context (senzu ctx use)
+if [[ -z "$1" ]]; then
+  print -r -- "usage: use <context>     (run: list)" >&2
+  return 2
+fi
+local ctxdir="${SENZU_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/senzu}/context/$1"
+if [[ ! -d "$ctxdir" ]]; then
+  print -r -- "note: context \"$1\" does not exist yet — senzu will create it"
+fi
+print -r -- "→ senzu ctx use $1"
+senzu ctx use "$1" || return $?
+print -r -- "✔ active context: $1"

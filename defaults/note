@@ -1,0 +1,244 @@
+# desc: per-context scratch notes — note <text> appends, note shows
+local home="${SENZU_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/senzu}"
+local ctx=default
+[[ -r "$home/context/active" ]] && read -r ctx <"$home/context/active"
+[[ -n "$ctx" ]] || ctx=default
+local _note_peek=0
+if [[ "${1:-}" == --ctx ]]; then
+  [[ -n "${2:-}" ]] || { print -r -- "note: --ctx <name>" >&2; return 2; }
+  ctx="$2"; shift 2; _note_peek=1
+  [[ -d "$home/context/$ctx" ]] || { print -r -- "note: no context '$ctx'" >&2; return 2; }
+fi
+local f="$home/context/$ctx/note.md"
+local notesdir="$home/context/$ctx/notes"
+
+case "${1:-}" in
+  -h|--help|help)
+    print -r -- "note — per-context scratch notes"
+    print -r -- "  note <text...>         append a line to this context's default note"
+    print -r -- "  note                   show default note"
+    print -r -- "  note -e                open default note in \$EDITOR"
+    print -r -- "  note -c                clear default note (asks first)"
+    print -r -- "  note -g [term]         search across ALL contexts + sub-notes"
+    print -r -- "  note -l                list sub-notes for this context"
+    print -r -- "  note -n <name>         create a new sub-note"
+    print -r -- "  note <name>            show sub-note"
+    print -r -- "  note <name> <text...>  append to sub-note"
+    print -r -- "  note <name> -e         edit sub-note"
+    print -r -- "  note <name> -c         clear sub-note (asks first)"
+    print -r -- "  note <name> -d         delete sub-note entirely (asks first)"
+    print -r -- "  note <name> -r <new>   rename sub-note"
+    print -r -- "  note -h                this help"
+    print -r -- "  note -- <text>         append text that starts with a dash"
+    print -r -- "  note --ctx <name> ... peek another context's notes (read-only)"
+    print -r -- ""
+    print -r -- "  context: $ctx"
+    print -r -- "  file:    $f"
+    ;;
+
+  "")
+    if [[ -s "$f" ]]; then
+      print -r -- "${C_HDR}── notes [$ctx] ──────────────${C_RST}"
+      cat -- "$f"
+    else
+      print -r -- "no notes for context \"$ctx\"    (add one: note <text>   ·   note -h)"
+    fi
+    ;;
+
+  -e|--edit)
+    (( _note_peek )) && { print -r -- "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit" >&2; return 2; }
+    mkdir -p "${f:h}"
+    if command -v nvim >/dev/null 2>&1; then
+      nvim "$f"
+    else
+      "${EDITOR:-vi}" "$f"
+    fi
+    ;;
+
+  -c|--clear)
+    (( _note_peek )) && { print -r -- "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit" >&2; return 2; }
+    if [[ ! -s "$f" ]]; then
+      print -r -- "nothing to clear for \"$ctx\""
+      return 0
+    fi
+    local reply
+    read -q "reply?clear ALL notes for context \"$ctx\"? [y/N] " || { print; print -r -- "aborted"; return 1 }
+    print
+    : >"$f"
+    print -r -- "✔ cleared [$ctx]"
+    ;;
+
+  -l|--list)
+    if [[ ! -d "$notesdir" ]] || [[ -z "$(ls -A "$notesdir" 2>/dev/null)" ]]; then
+      print -r -- "no sub-notes for context \"$ctx\"    (create one: note -n <name>)"
+      return 0
+    fi
+    print -r -- "${C_HDR}sub-notes [$ctx]:${C_RST}"
+    local sf sname slines
+    for sf in "$notesdir"/*(N.); do
+      sname="${sf:t}"; sname="${sname%.md}"
+      slines=$(wc -l < "$sf" 2>/dev/null | tr -d ' ')
+      printf '  %s%-16s%s %s(%s lines)%s\n' "$C_CMD" "$sname" "$C_RST" "$C_DIM" "$slines" "$C_RST"
+    done
+    ;;
+
+  -n|--new)
+    (( _note_peek )) && { print -r -- "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit" >&2; return 2; }
+    local subname="${2:-}"
+    [[ -n "$subname" ]] || { print -r -- "senzu: note -n <name>" >&2; return 2; }
+    [[ "$subname" =~ '^[A-Za-z0-9][A-Za-z0-9_.@-]*$' ]] || { print -r -- "senzu: invalid sub-note name '$subname' — alphanumeric, _ . @ - only" >&2; return 2; }
+    [[ "$subname" =~ '\.[A-Za-z0-9]{2,4}$' ]] || subname="${subname}.md"
+    if [[ -f "$notesdir/$subname" ]]; then
+      print -r -- "senzu: sub-note '$subname' already exists — use 'note $subname' to view it" >&2
+      return 2
+    fi
+    mkdir -p "$notesdir"
+    : >"$notesdir/$subname"
+    print -r -- "✔ created sub-note '${C_CMD}${subname%.md}${C_RST}' in context '$ctx'"
+    ;;
+
+  -g|--grep)
+    shift
+    local term="$*"
+    local found=0 ctxdir ctxname nf matches sf sname
+    for ctxdir in "$home/context"/*(N/); do
+      ctxname="${ctxdir:t}"
+      [[ "$ctxname" == "_base" ]] && continue
+      # default note
+      nf="$ctxdir/note.md"
+      if [[ -s "$nf" ]]; then
+        if [[ -n "$term" ]]; then
+          matches=$(grep -in -- "$term" "$nf" 2>/dev/null)
+        else
+          matches=$(cat -n -- "$nf")
+        fi
+        if [[ -n "$matches" ]]; then
+          found=1
+          print -r -- "${C_HDR}── [$ctxname] ──────────────${C_RST}"
+          while IFS= read -r line; do
+            if [[ "$line" =~ '^([[:space:]]*[0-9]+[:\t])(.*)$' ]]; then
+              print -r -- "  ${C_DIM}${match[1]}${C_RST}${match[2]}"
+            else
+              print -r -- "  $line"
+            fi
+          done <<< "$matches"
+        fi
+      fi
+      # sub-notes
+      local sndir="$ctxdir/notes"
+      if [[ -d "$sndir" ]]; then
+        for sf in "$sndir"/*(N.); do
+          sname="${sf:t}"
+          [[ -s "$sf" ]] || continue
+          if [[ -n "$term" ]]; then
+            matches=$(grep -in -- "$term" "$sf" 2>/dev/null)
+          else
+            matches=$(cat -n -- "$sf")
+          fi
+          [[ -z "$matches" ]] && continue
+          found=1
+          print -r -- "${C_HDR}── [$ctxname › ${sname%.md}] ──────────────${C_RST}"
+          while IFS= read -r line; do
+            if [[ "$line" =~ '^([[:space:]]*[0-9]+[:\t])(.*)$' ]]; then
+              print -r -- "  ${C_DIM}${match[1]}${C_RST}${match[2]}"
+            else
+              print -r -- "  $line"
+            fi
+          done <<< "$matches"
+        done
+      fi
+    done
+    (( found )) || { [[ -n "$term" ]] && print -r -- "no match for \"$term\" in any context" || print -r -- "no notes in any context"; }
+    ;;
+
+  --)
+    (( _note_peek )) && { print -r -- "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit" >&2; return 2; }
+    shift
+    mkdir -p "${f:h}"
+    print -r -- "$*" >>"$f"
+    print -r -- "✔ [$ctx] $*"
+    ;;
+
+  *)
+    local subname="$1"; shift
+    [[ ! -f "$notesdir/$subname" && -f "$notesdir/${subname}.md" ]] && subname="${subname}.md"
+    local dname="${subname%.md}"
+    if [[ -f "$notesdir/$subname" ]]; then
+      # sub-note operation
+      case "${1:-}" in
+        "")
+          print -r -- "${C_HDR}── note [$ctx › $dname] ──────────────${C_RST}"
+          if [[ -s "$notesdir/$subname" ]]; then
+            cat -- "$notesdir/$subname"
+          else
+            print -r -- "(empty — add with: note $dname <text>)"
+          fi
+          ;;
+        -e|--edit)
+          (( _note_peek )) && { print -r -- "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit" >&2; return 2; }
+          if command -v nvim >/dev/null 2>&1; then
+            nvim "$notesdir/$subname"
+          else
+            "${EDITOR:-vi}" "$notesdir/$subname"
+          fi
+          ;;
+        -c|--clear)
+          (( _note_peek )) && { print -r -- "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit" >&2; return 2; }
+          if [[ ! -s "$notesdir/$subname" ]]; then
+            print -r -- "nothing to clear in '$dname'"
+            return 0
+          fi
+          local reply
+          read -q "reply?clear ALL notes in sub-note \"$dname\" [$ctx]? [y/N] " || { print; print -r -- "aborted"; return 1 }
+          print
+          : >"$notesdir/$subname"
+          print -r -- "✔ cleared [$ctx › $dname]"
+          ;;
+        -d|--delete)
+          (( _note_peek )) && { print -r -- "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit" >&2; return 2; }
+          local lines reply
+          lines=$(wc -l < "$notesdir/$subname" 2>/dev/null | tr -d ' ')
+          if [[ "${lines:-0}" -gt 0 ]]; then
+            read -q "reply?delete sub-note \"$dname\" [$ctx] ($lines lines)? [y/N] " || { print; print -r -- "aborted"; return 1 }
+          else
+            read -q "reply?delete sub-note \"$dname\" [$ctx] (empty)? [y/N] " || { print; print -r -- "aborted"; return 1 }
+          fi
+          print
+          rm -- "$notesdir/$subname"
+          print -r -- "✔ deleted sub-note '${C_CMD}$dname${C_RST}' from context '$ctx'"
+          ;;
+        -r|--rename)
+          (( _note_peek )) && { print -r -- "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit" >&2; return 2; }
+          local newname="${2:-}"
+          [[ -n "$newname" ]] || { print -r -- "senzu: note $subname -r <newname>" >&2; return 2; }
+          [[ "$newname" =~ '^[A-Za-z0-9][A-Za-z0-9_.@-]*$' ]] || { print -r -- "senzu: invalid sub-note name '$newname' — alphanumeric, _ . @ - only" >&2; return 2; }
+          [[ "$newname" =~ '\.[A-Za-z0-9]{2,4}$' ]] || newname="${newname}.md"
+          [[ ! -f "$notesdir/$newname" ]] || { print -r -- "senzu: sub-note '$newname' already exists" >&2; return 2; }
+          mv -- "$notesdir/$subname" "$notesdir/$newname"
+          print -r -- "✔ renamed '${C_CMD}$dname${C_RST}' → '${C_CMD}${newname%.md}${C_RST}' in context '$ctx'"
+          ;;
+        *)
+          (( _note_peek )) && { print -r -- "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit" >&2; return 2; }
+          print -r -- "$*" >>"$notesdir/$subname"
+          print -r -- "✔ [$ctx › $dname] $*"
+          ;;
+      esac
+    else
+      # not a sub-note — check if user tried to use one that doesn't exist
+      if [[ $# -gt 0 ]] && [[ "$subname" =~ '^[A-Za-z0-9][A-Za-z0-9_.@-]*$' ]] && [[ ! "$subname" =~ '[[:space:]]' ]]; then
+        # looks like an intended sub-note name but with extra args — could be typo or missing -n
+        # only error if second arg looks like text (not a flag for default note)
+        # heuristic: if second arg doesn't start with - and subname looks like a name, warn
+        if [[ "${1:-}" != -* ]]; then
+          print -r -- "senzu: no sub-note '$subname' in context '$ctx' — create it first with 'note -n $subname'" >&2
+          return 2
+        fi
+      fi
+      # default note append
+      (( _note_peek )) && { print -r -- "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit" >&2; return 2; }
+      mkdir -p "${f:h}"
+      print -r -- "$subname${@:+ $*}" >>"$f"
+      print -r -- "✔ [$ctx] $subname${@:+ $*}"
+    fi
+    ;;
+esac

@@ -1,0 +1,2 @@
+# desc: start the Kali VM headless
+& $env:vbm startvm $env:kali_vm --type headless

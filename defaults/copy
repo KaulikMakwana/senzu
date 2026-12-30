@@ -1,0 +1,6 @@
+# desc: copy stdin to the clipboard (Wayland wl-copy, X11 xclip fallback)
+if [ -n "$WAYLAND_DISPLAY" ]; then
+  wl-copy && pkill wl-copy
+else
+  xclip -sel c && pkill xclip
+fi

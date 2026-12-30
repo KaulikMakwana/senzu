@@ -1,0 +1,2 @@
+# desc: graceful ACPI shutdown of the Kali VM
+& $env:vbm controlvm $env:kali_vm acpipowerbutton

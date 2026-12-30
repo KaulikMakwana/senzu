@@ -1,0 +1,225 @@
+# desc: per-context scratch notes — note <text> appends, note shows
+$sh  = if ($env:SENZU_HOME) { $env:SENZU_HOME } else { Join-Path $env:APPDATA 'senzu' }
+$ctx = 'default'
+$af  = Join-Path $sh 'context\active'
+if (Test-Path $af) { $c = (Get-Content $af -Raw).Trim(); if ($c) { $ctx = $c } }
+$_note_peek = $false
+if ($args.Count -ge 1 -and [string]$args[0] -eq '--ctx') {
+  if ($args.Count -lt 2 -or [string]::IsNullOrEmpty($args[1])) { Write-Error 'note: --ctx <name>'; return }
+  $ctx = [string]$args[1]
+  if (-not (Test-Path (Join-Path $sh "context\$ctx") -PathType Container)) { Write-Error "note: no context '$ctx'"; return }
+  $_note_peek = $true
+  $args = @($args | Select-Object -Skip 2)
+}
+$f        = Join-Path $sh "context\$ctx\note.md"
+$notesdir = Join-Path $sh "context\$ctx\notes"
+$H = $script:C_HDR; $D = $script:C_DIM; $R = $script:C_RST; $C = $script:C_CMD
+$first = if ($args.Count -ge 1) { [string]$args[0] } else { '' }
+
+switch -Regex ($first) {
+  '^(-h|--help|help)$' {
+    "note — per-context scratch notes"
+    "  note <text...>         append a line to this context's default note"
+    "  note                   show default note"
+    "  note -e                open default note in editor"
+    "  note -c                clear default note (asks first)"
+    "  note -g [term]         search across ALL contexts + sub-notes"
+    "  note -l                list sub-notes for this context"
+    "  note -n <name>         create a new sub-note"
+    "  note <name>            show sub-note"
+    "  note <name> <text...>  append to sub-note"
+    "  note <name> -e         edit sub-note"
+    "  note <name> -c         clear sub-note (asks first)"
+    "  note <name> -d         delete sub-note entirely (asks first)"
+    "  note <name> -r <new>   rename sub-note"
+    "  note -h                this help"
+    "  note -- <text>         append text that starts with a dash"
+    "  note --ctx <name> ... peek another context's notes (read-only)"
+    ""
+    "  context: $ctx"
+    "  file:    $f"
+    break
+  }
+  '^$' {
+    if ((Test-Path $f) -and (Get-Item $f).Length -gt 0) {
+      "${H}── notes [$ctx] ──────────────${R}"
+      Get-Content -LiteralPath $f
+    } else {
+      "no notes for context `"$ctx`"    (add one: note <text>   ·   note -h)"
+    }
+    break
+  }
+  '^(-e|--edit)$' {
+    if ($_note_peek) { Write-Error "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit"; break }
+    New-Item -ItemType Directory -Path (Split-Path $f) -Force | Out-Null
+    $ed = if ($env:EDITOR) { $env:EDITOR }
+          elseif (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\notepad.exe") { "$env:LOCALAPPDATA\Microsoft\WindowsApps\notepad.exe" }
+          else { 'notepad' }
+    & $ed $f
+    break
+  }
+  '^(-c|--clear)$' {
+    if ($_note_peek) { Write-Error "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit"; break }
+    if (-not (Test-Path $f) -or (Get-Item $f).Length -eq 0) { "nothing to clear for `"$ctx`""; break }
+    $reply = Read-Host "clear ALL notes for context `"$ctx`"? [y/N]"
+    if ($reply -match '^[Yy]') { Set-Content -LiteralPath $f -Value ''; "✔ cleared [$ctx]" } else { "aborted" }
+    break
+  }
+  '^(-l|--list)$' {
+    if (-not (Test-Path $notesdir) -or -not (Get-ChildItem $notesdir -File -ErrorAction SilentlyContinue)) {
+      "no sub-notes for context `"$ctx`"    (create one: note -n <name>)"
+      break
+    }
+    "${H}sub-notes [$ctx]:${R}"
+    Get-ChildItem $notesdir -File | ForEach-Object {
+      $lines = (Get-Content -LiteralPath $_.FullName -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
+      $dn = $_.Name -replace '\.md$',''
+      "  ${C}{0,-16}${R} ${D}($lines lines)${R}" -f $dn
+    }
+    break
+  }
+  '^(-n|--new)$' {
+    if ($_note_peek) { Write-Error "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit"; break }
+    $subname = if ($args.Count -ge 2) { [string]$args[1] } else { '' }
+    if (-not $subname) { Write-Error 'senzu: note -n <name>'; break }
+    if ($subname -notmatch '^[A-Za-z0-9][A-Za-z0-9_.@\-]*$') { Write-Error "senzu: invalid sub-note name '$subname' — alphanumeric, _ . @ - only"; break }
+    if ($subname -notmatch '\.[A-Za-z0-9]{2,4}$') { $subname = "$subname.md" }
+    $sp = Join-Path $notesdir $subname
+    if (Test-Path $sp) { Write-Error "senzu: sub-note '$subname' already exists — use 'note $subname' to view it"; break }
+    New-Item -ItemType Directory -Path $notesdir -Force | Out-Null
+    New-Item -ItemType File -Path $sp -Force | Out-Null
+    $dn = $subname -replace '\.md$',''
+    "✔ created sub-note '${C}$dn${R}' in context '$ctx'"
+    break
+  }
+  '^(-g|--grep)$' {
+    $term = ($args | Select-Object -Skip 1) -join ' '
+    $found = $false
+    $ctxRoot = Join-Path $sh 'context'
+    if (Test-Path $ctxRoot) {
+      Get-ChildItem $ctxRoot -Directory | Where-Object { $_.Name -ne '_base' } | ForEach-Object {
+        $ctxName = $_.Name
+        # default note
+        $nf = Join-Path $_.FullName 'note.md'
+        if ((Test-Path $nf) -and (Get-Item $nf).Length -gt 0) {
+          $lines = Get-Content -LiteralPath $nf
+          $hits  = if ($term) {
+            $lines | Select-String -Pattern ([regex]::Escape($term)) -SimpleMatch | ForEach-Object { "$($_.LineNumber): $($_.Line)" }
+          } else { $i = 1; $lines | ForEach-Object { "${i}: $_"; $i++ } }
+          if ($hits) {
+            $found = $true
+            "${H}── [$ctxName] ──────────────${R}"
+            $hits | ForEach-Object {
+              if ($_ -match '^(\s*\d+[:\t])(.*)$') { "  ${D}$($Matches[1])${R}$($Matches[2])" } else { "  $_" }
+            }
+          }
+        }
+        # sub-notes
+        $sndir = Join-Path $_.FullName 'notes'
+        if (Test-Path $sndir) {
+          Get-ChildItem $sndir -File | ForEach-Object {
+            $sname = $_.Name
+            if ($_.Length -eq 0) { return }
+            $slines = Get-Content -LiteralPath $_.FullName
+            $hits   = if ($term) {
+              $slines | Select-String -Pattern ([regex]::Escape($term)) -SimpleMatch | ForEach-Object { "$($_.LineNumber): $($_.Line)" }
+            } else { $i = 1; $slines | ForEach-Object { "${i}: $_"; $i++ } }
+            if ($hits) {
+              $found = $true
+              "${H}── [$ctxName › $sname] ──────────────${R}"
+              $hits | ForEach-Object {
+                if ($_ -match '^(\s*\d+[:\t])(.*)$') { "  ${D}$($Matches[1])${R}$($Matches[2])" } else { "  $_" }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (-not $found) {
+      if ($term) { "no match for `"$term`" in any context" } else { "no notes in any context" }
+    }
+    break
+  }
+  '^--$' {
+    if ($_note_peek) { Write-Error "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit"; break }
+    $parts = @($args | Select-Object -Skip 1)
+    New-Item -ItemType Directory -Path (Split-Path $f) -Force | Out-Null
+    Add-Content -LiteralPath $f -Value ($parts -join ' ')
+    "✔ [$ctx] $($parts -join ' ')"
+    break
+  }
+  default {
+    $subname = [string]$args[0]
+    $rest    = @($args | Select-Object -Skip 1)
+    $sp      = Join-Path $notesdir $subname
+    if (-not (Test-Path $sp) -and (Test-Path (Join-Path $notesdir "$subname.md"))) { $subname = "$subname.md"; $sp = Join-Path $notesdir $subname }
+    $dn = $subname -replace '\.md$',''
+    if (Test-Path $sp) {
+      # sub-note operation
+      $innerFirst = if ($rest.Count -ge 1) { [string]$rest[0] } else { '' }
+      switch -Regex ($innerFirst) {
+        '^$' {
+          "${H}── note [$ctx › $dn] ──────────────${R}"
+          if ((Get-Item $sp).Length -gt 0) { Get-Content -LiteralPath $sp }
+          else { "(empty — add with: note $dn <text>)" }
+          break
+        }
+        '^(-e|--edit)$' {
+          if ($_note_peek) { Write-Error "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit"; break }
+          $ed = if ($env:EDITOR) { $env:EDITOR }
+                elseif (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\notepad.exe") { "$env:LOCALAPPDATA\Microsoft\WindowsApps\notepad.exe" }
+                else { 'notepad' }
+          & $ed $sp
+          break
+        }
+        '^(-c|--clear)$' {
+          if ($_note_peek) { Write-Error "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit"; break }
+          if ((Get-Item $sp).Length -eq 0) { "nothing to clear in '$dn'"; break }
+          $reply = Read-Host "clear ALL notes in sub-note `"$dn`" [$ctx]? [y/N]"
+          if ($reply -match '^[Yy]') { Set-Content -LiteralPath $sp -Value ''; "✔ cleared [$ctx › $dn]" } else { "aborted" }
+          break
+        }
+        '^(-d|--delete)$' {
+          if ($_note_peek) { Write-Error "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit"; break }
+          $lines = (Get-Content -LiteralPath $sp -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
+          $msg = if ($lines -gt 0) { "delete sub-note `"$dn`" [$ctx] ($lines lines)? [y/N]" } else { "delete sub-note `"$dn`" [$ctx] (empty)? [y/N]" }
+          $reply = Read-Host $msg
+          if ($reply -match '^[Yy]') { Remove-Item -LiteralPath $sp -Force; "✔ deleted sub-note '${C}$dn${R}' from context '$ctx'" } else { "aborted" }
+          break
+        }
+        '^(-r|--rename)$' {
+          if ($_note_peek) { Write-Error "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit"; break }
+          $newname = if ($rest.Count -ge 2) { [string]$rest[1] } else { '' }
+          if (-not $newname) { Write-Error "senzu: note $subname -r <newname>"; break }
+          if ($newname -notmatch '^[A-Za-z0-9][A-Za-z0-9_.@\-]*$') { Write-Error "senzu: invalid sub-note name '$newname' — alphanumeric, _ . @ - only"; break }
+          if ($newname -notmatch '\.[A-Za-z0-9]{2,4}$') { $newname = "$newname.md" }
+          $np = Join-Path $notesdir $newname
+          if (Test-Path $np) { Write-Error "senzu: sub-note '$newname' already exists"; break }
+          $dnNew = $newname -replace '\.md$',''
+          Move-Item -LiteralPath $sp -Destination $np -Force
+          "✔ renamed '${C}$dn${R}' → '${C}$dnNew${R}' in context '$ctx'"
+          break
+        }
+        default {
+          if ($_note_peek) { Write-Error "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit"; break }
+          Add-Content -LiteralPath $sp -Value ($rest -join ' ')
+          "✔ [$ctx › $dn] $($rest -join ' ')"
+          break
+        }
+      }
+    } else {
+      # not a sub-note
+      if ($rest.Count -gt 0 -and $subname -match '^[A-Za-z0-9][A-Za-z0-9_.@\-]*$' -and $rest[0] -notmatch '^-') {
+        Write-Error "senzu: no sub-note '$subname' in context '$ctx' — create it first with 'note -n $subname'"
+        break
+      }
+      # default note append
+      if ($_note_peek) { Write-Error "note: --ctx is read-only — switch with 'senzu ctx use $ctx' to edit"; break }
+      New-Item -ItemType Directory -Path (Split-Path $f) -Force | Out-Null
+      $text = (@($subname) + $rest) -join ' '
+      Add-Content -LiteralPath $f -Value $text
+      "✔ [$ctx] $text"
+    }
+    break
+  }
+}

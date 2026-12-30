@@ -1,0 +1,14 @@
+# desc: switch the active context (senzu ctx use)
+if ($args.Count -lt 1 -or [string]::IsNullOrEmpty($args[0])) {
+  Write-Error "usage: use <context>     (run: list)"
+  return
+}
+$ctx = [string]$args[0]
+$sh  = if ($env:SENZU_HOME) { $env:SENZU_HOME } else { Join-Path $env:APPDATA 'senzu' }
+if (-not (Test-Path (Join-Path $sh "context\$ctx") -PathType Container)) {
+  Write-Error "use: no context '$ctx' — run 'senzu ctx new $ctx' to create it"
+  return
+}
+Write-Output "→ senzu ctx use $ctx"
+senzu ctx use $ctx
+Write-Output "✔ active context: $ctx"
